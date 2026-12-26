@@ -1,0 +1,16 @@
+{
+  "store": "/var/backups/rebecca-ava",
+  "database_backend": "mysql",
+  "database": "rebecca",
+  "deployment": "binary",
+  "service": "rebecca.service",
+  "roots": {
+    "data": "/var/lib/rebecca",
+    "app": "/opt/rebecca",
+    "service": "/etc/systemd/system/rebecca.service"
+  },
+  "required_roots": ["data", "app", "service"],
+  "remote_node_state": "central-only",
+  "env_file": "/opt/rebecca/.env",
+  "required_paths": ["/opt/rebecca/.env", "/etc/systemd/system/rebecca.service"]
+}

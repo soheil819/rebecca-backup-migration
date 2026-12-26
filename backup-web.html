@@ -1139,7 +1139,7 @@
 
     <footer class="footer">
       <span>بکاپ کامل اطلاعات مرکزی ربکا، فایل‌های تنظیمات و موارد اعلام‌شده. فایل‌های سیستم‌عامل نود راه‌دور جزء این آرشیو نیستند.</span>
-      <span>موتور فعلی: <bdi dir="ltr">SQLite</bdi></span>
+      <span>موتور فعلی: <bdi dir="ltr" id="databaseEngine">—</bdi></span>
     </footer>
   </main>
 
@@ -1213,7 +1213,7 @@
       document.body.classList.toggle('is-busy', busy);
       ['newBackup', 'saveSchedule', 'upload'].forEach(id => $(id).disabled = busy);
       document.querySelectorAll('.actions button').forEach(el => {
-        if (!['cancel', 'confirmAction'].includes(el.id)) el.disabled = busy;
+        if (!['cancel', 'confirmAction'].includes(el.id)) el.disabled = busy || el.dataset.incompatible === "true";
       });
       document.querySelectorAll('a.btn').forEach(el => el.classList.toggle('disabled', busy));
     }
@@ -1231,6 +1231,8 @@
         toggle();
         if (d.busy) return;
         const b = d.backups || [], s = d.schedule || {}, last = b[0];
+        const engine = String(d.coverage?.backend || "SQLite").toLowerCase();
+        $("databaseEngine").textContent = d.coverage?.backend || "—";
         $('count').textContent = b.length;
         $('lastSize').textContent = size(last?.bytes);
         $('lastTime').textContent = date(last?.created_at);
@@ -1250,27 +1252,27 @@
         }
         if (s.last_error && !j) note(s.last_error, true);
 
-        const nextBackupKey = JSON.stringify(b);
+        const nextBackupKey = JSON.stringify([engine,b]);
         if (nextBackupKey !== backupKey) {
         backupKey = nextBackupKey;
         $('backups').innerHTML = b.length ? b.map(x => `<tr>
           <td><div class="cell-time">${esc(date(x.created_at))}</div><div class="mono cell-id">${esc(x.id)}</div></td>
           <td>${x.trigger === 'scheduled' ? 'دوره‌ای' : 'دستی'}</td>
           <td><span class="mono">${esc(size(x.bytes))}</span></td>
-          <td>${esc(x.database_tables)} جدول / ${esc(x.root_count)} مسیر</td>
+          <td><bdi dir="ltr">${esc(x.database_backend === "mysql" ? "MySQL" : "SQLite")}</bdi> / ${esc(x.database_tables)} جدول / ${esc(x.root_count)} مسیر</td>
           <td class="ok">${x.verified ? 'تأیید شده' : 'ثبت شده'}</td>
           <td>
             <div class="actions">
               <button type="button" data-act="verify" data-id="${esc(x.id)}">بررسی</button>
               <a class="btn" href="/download/${encodeURIComponent(x.id)}">دانلود</a>
               <button type="button" data-act="copy" data-sha="${esc(x.sha256)}">SHA</button>
-              <button type="button" class="danger" data-act="restore" data-id="${esc(x.id)}">ریستور</button>
+              <button type="button" class="danger" data-act="restore" data-id="${esc(x.id)}" data-incompatible="${String(x.database_backend !== engine)}" title="${x.database_backend !== engine ? "نوع دیتابیس متفاوت است" : ""}">ریستور</button>
             </div>
           </td>
         </tr>`).join('') : '<tr><td colspan="6" class="muted">هنوز آرشیوی وجود ندارد</td></tr>';
         }
 
-        const nextJournalKey = JSON.stringify(d.journals || []);
+        const nextJournalKey = JSON.stringify([engine,d.journals || []]);
         if (nextJournalKey !== journalKey) {
         journalKey = nextJournalKey;
         $('journals').innerHTML = d.journals?.length ? d.journals.map(x => `<div class="heading" style="margin:10px 0">
@@ -1278,7 +1280,7 @@
             <span class="mono">${esc(x.id)}</span>
             <div class="small muted">${esc(x.status)}</div>
           </div>
-          ${x.status !== 'rolled-back' ? `<button type="button" class="danger" data-act="rollback" data-id="${esc(x.id)}">بازگشت</button>` : ''}
+          ${x.status !== 'rolled-back' && x.database_backend === engine ? `<button type="button" class="danger" data-act="rollback" data-id="${esc(x.id)}">بازگشت</button>` : ''}
         </div>`).join('') : 'هنوز بازیابی انجام نشده است';
         }
 
@@ -1347,7 +1349,7 @@
 
     document.body.addEventListener('click', e => {
       const el = e.target.closest('[data-act]');
-      if (!el || busy) return;
+      if (!el || busy || el.dataset.incompatible === "true") return;
       const a = el.dataset.act, id = el.dataset.id;
       if (a === 'verify') submit('verify', { id });
       if (a === 'copy') {

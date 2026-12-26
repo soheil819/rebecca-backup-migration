@@ -6,11 +6,12 @@ command -v python3 >/dev/null
 command -v systemctl >/dev/null
 base=$(cd -- "$(dirname -- "$0")/.." && pwd)
 # Install only original add-on files; never touch Rebecca files, service, or database.
-for f in backup.py backup_manager.py backup_web.py backup-web.html backup-addon/config.example.json backup-addon/backup-ava.service backup-addon/backup-ava.timer backup-addon/backup-ava-web.service backup-addon/fonts/Vazirmatn.woff2 backup-addon/fonts/Vazirmatn-OFL.txt; do
+for f in backup.py backup_mysql.py backup_manager.py backup_web.py backup-web.html backup-addon/config.example.json backup-addon/backup-ava.service backup-addon/backup-ava.timer backup-addon/backup-ava-web.service backup-addon/fonts/Vazirmatn.woff2 backup-addon/fonts/Vazirmatn-OFL.txt; do
   [[ -f "$base/$f" && ! -L "$base/$f" ]] || { echo "Missing required add-on file: $f" >&2; exit 1; }
 done
 install -d -m 0700 /opt/rebecca-backup-ava /etc/rebecca-backup-ava /var/backups/rebecca-ava
 install -m 0600 "$base/backup.py" /opt/rebecca-backup-ava/backup.py
+install -m 0600 "$base/backup_mysql.py" /opt/rebecca-backup-ava/backup_mysql.py
 install -m 0700 "$base/backup_manager.py" /opt/rebecca-backup-ava/backup_manager.py
 install -m 0700 "$base/backup_web.py" /opt/rebecca-backup-ava/backup_web.py
 install -m 0600 "$base/backup-web.html" /opt/rebecca-backup-ava/backup-web.html

@@ -2,7 +2,7 @@
 # Standalone verified release installer. Download this script, inspect, then sudo bash.
 set -euo pipefail
 umask 077
-version=v0.1.0-beta.2
+version=v0.1.0-beta.3
 repo=https://github.com/soheil819/rebecca-backup-migration
 archive=rebecca-backup-migration-${version}.tar.gz
 [[ $(id -u) == 0 ]] || { echo "Run using sudo bash." >&2; exit 1; }

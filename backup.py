@@ -401,6 +401,13 @@ def _manifest_shape(m):
  _require((d["backend"]=="sqlite")== (d["payload"]=="database.sqlite3"),"Database type/payload mismatch")
  _require(type(d.get("size")) is int and d["size"]>0 and HASH.fullmatch(d.get("sha256","")),"Invalid database digest")
  if d["backend"]=="sqlite":_validate_metadata(d["metadata"]);_require(Path(d["source_path"]).is_absolute(),"Invalid source database path")
+ if d["backend"]=="mysql" and d.get("restore_verification")=="isolated-reimport":
+  _require(isinstance(d.get("source_schema"),str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}",d["source_schema"]),"Invalid MySQL schema")
+  _require(all(HASH.fullmatch(d.get(k,"")) for k in ("data_sha256","schema_sha256")),"Invalid MySQL fingerprint")
+  counts=d.get("table_rows",{});names=d.get("table_names",[])
+  _require(isinstance(counts,dict) and isinstance(names,list) and names==sorted(set(names)) and set(counts)==set(names) and CORE_TABLES<=set(names),"Incomplete MySQL table inventory")
+  _require(all(type(v) is int and v>=0 for v in counts.values()) and sum(counts.values())==d.get("rows") and len(names)==d.get("tables") and counts["nodes"]==d.get("remote_nodes"),"Invalid MySQL coverage counts")
+  _require(all(isinstance(d.get(k),str) and re.fullmatch(r"[A-Za-z0-9_]+",d[k]) for k in ("charset","collation")),"Invalid MySQL schema character settings")
  expected={};seen={};files=0;total=0
  for e in entries:
   _require(isinstance(e,dict) and e.get("root") in roots and isinstance(e.get("rel"),str) and _safe_rel(e["rel"]),"Unsafe file manifest path")
@@ -462,7 +469,10 @@ def _verify_full(path,max_bytes=MAX_BYTES):
     info=_sqlite_info(dbfile,set(d.get("required_tables",[]))|CORE_TABLES)
     _require(all(info.get(k)==d.get(k) for k in ("tables","table_names","rows","schema_sha256","remote_nodes")),"SQLite coverage counts changed")
    else:
-    # Logical dump structural validation only; isolated DB restore test is mandatory.
+    if d["backend"]=="mysql" and d.get("restore_verification")=="isolated-reimport":
+     from backup_mysql import insert_digest
+     _require(insert_digest(dbfile)==d["data_sha256"],"MySQL data statement digest mismatch")
+    # Logical dump structural validation; isolated DB reimport verifies semantics.
     with dbfile.open("rb") as f:sample=f.read(min(1<<20,dbfile.stat().st_size))
     _require(b"CREATE TABLE" in sample or b"MySQL dump" in sample or b"MariaDB dump" in sample,"Unrecognized logical SQL payload")
   return m
@@ -476,7 +486,8 @@ def _summary(backup_id,m,archive_bytes,trigger):
   "database_backend":d["backend"],"database_tables":d.get("tables"),"database_rows":d.get("rows"),
   "root_count":len(m["roots"]),"roots":sorted(m["roots"]),"files":c["files"],"file_bytes":c["file_bytes"],
   "coverage":c["scope"],"consistency":c["consistency"],"remote_nodes":d.get("remote_nodes"),
-  "remote_node_files":c["remote_node_files"],"optional_legacy_absences":c.get("optional_legacy_absences",[]),"verified":True}
+  "remote_node_files":c["remote_node_files"],"optional_legacy_absences":c.get("optional_legacy_absences",[]),"verified":True,
+  "logical_restore_verified":d.get("restore_verification")=="isolated-reimport"}
 class BackupStore:
  def __init__(self,root,max_bytes=MAX_BYTES):
   self.root=_private_dir(root);self.max_bytes=max_bytes
@@ -674,6 +685,7 @@ class BackupStore:
    _require(path.is_file() and not path.is_symlink() and path.stat().st_size<=1<<20,"Restore journal not available")
    j=json.loads(path.read_text())
    _require(j.get("format")=="rb-restore-journal-v1" and j.get("id")==journal_id,"Invalid restore journal")
+   _require("mysql" not in j,"MySQL recovery requires the MySQL provider")
    if j.get("status")=="rolled-back":return {"journal_id":journal_id,"rolled_back":True,"already_complete":True}
    stamp=journal_id.removeprefix("restore-")
    items=j.get("items",[])

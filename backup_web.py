@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from backup import BackupStore, LocalFullProvider, BackupError, SAFE_ID, HASH
-from backup_manager import load_config, all_services_stopped
+from backup_manager import load_config, all_services_stopped, backend, make_provider, verify_archive, restore_archive, rollback_archive
 
 MAX_JSON=16*1024
 PAGE=Path(__file__).with_name('backup-web.html')
@@ -27,8 +27,7 @@ class Control:
     def __init__(self,cfg):
         self.cfg=cfg; self.store=BackupStore(cfg['store']); self.lock=threading.Lock(); self.state_lock=threading.Lock(); self.job=None
     def provider(self):
-        c=self.cfg
-        return LocalFullProvider(c['database'],{k:Path(v) for k,v in c['roots'].items()},set(c['required_roots']),deployment=c['deployment'],remote_node_state=c['remote_node_state'],env_file=c.get('env_file'),required_paths=c.get('required_paths',[]))
+        return make_provider(self.cfg)
     def jobs(self):
         with self.state_lock:return dict(self.job) if self.job else None
     def submit(self,label,func):
@@ -47,7 +46,7 @@ class Control:
     def snapshot(self):
         j=self.jobs()
         if self.lock.locked():return {'job':j,'busy':True}
-        return {'job':j,'busy':False,'backups':self.store.list_backups(),'schedule':self.store.schedule_status(),'journals':[{k:j.get(k) for k in ('id','backup_id','status','created_at')} for j in self.store.restore_journals()], 'coverage':{'backend':'SQLite','roots':sorted(self.cfg['roots']),'remote_node_files':False},'services':{u:active(u) for u in [self.cfg['service'],*self.cfg.get('dependent_services',[])]}}
+        return {'job':j,'busy':False,'backups':self.store.list_backups(),'schedule':self.store.schedule_status(),'journals':[ {**{k:j.get(k) for k in ('id','backup_id','status','created_at')},'database_backend':'mysql' if 'mysql' in j else 'sqlite'} for j in self.store.restore_journals()], 'coverage':{'backend':'MySQL' if backend(self.cfg)=='mysql' else 'SQLite','roots':sorted(self.cfg['roots']),'remote_node_files':False},'services':{u:active(u) for u in [self.cfg['service'],*self.cfg.get('dependent_services',[])]}}
     def schedule(self,d):
         result=self.store.configure_schedule(d['enabled'],d['interval_minutes'],d['retention'])
         if d['enabled']:systemctl('enable','--now','backup-ava.timer')
@@ -57,8 +56,13 @@ class Control:
         # Verify the exact selected archive before stopping anything. No caller-supplied paths or units.
         if action=='restore':
             if confirm!='RESTORE '+ident:raise BackupError('Exact restore confirmation required.')
-            self.store.verify(ident)
-        elif confirm!='ROLLBACK '+ident:raise BackupError('Exact rollback confirmation required.')
+            verified=self.store.verify(ident)
+            if verified['database_backend']!=backend(self.cfg):raise BackupError('Archive database engine differs from this deployment.')
+        else:
+            if confirm!='ROLLBACK '+ident:raise BackupError('Exact rollback confirmation required.')
+            journal=next((x for x in self.store.restore_journals() if x['id']==ident),None)
+            if journal is None or ('mysql' in journal)!=(backend(self.cfg)=='mysql'):
+                raise BackupError('Recovery journal database engine differs from this deployment.')
         units=[*self.cfg.get('dependent_services',[]),self.cfg['service']]
         running=[u for u in units if active(u)]; timer=active('backup-ava.timer')
         if not running and action=='restore':raise BackupError('Rebecca services are not running. Review recovery state before proceeding.')
@@ -74,7 +78,7 @@ class Control:
             safety=None
             if running or action=='restore':
                 db=Path(self.cfg['database'])
-                if any(Path(str(db)+x).exists() for x in ('-wal','-shm')):
+                if backend(self.cfg)=='sqlite' and any(Path(str(db)+x).exists() for x in ('-wal','-shm')):
                     connection=sqlite3.connect(db)
                     try:
                         if connection.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]!=0:raise BackupError('SQLite checkpoint did not complete.')
@@ -82,25 +86,29 @@ class Control:
                 safety=self.store.create_backup(self.provider(),trigger='manual')
                 # The read-only snapshot may itself recreate empty SQLite sidecars.
                 # Checkpoint again after the snapshot, while all services are stopped.
-                if any(Path(str(db)+x).exists() for x in ('-wal','-shm')):
+                if backend(self.cfg)=='sqlite' and any(Path(str(db)+x).exists() for x in ('-wal','-shm')):
                     connection=sqlite3.connect(db)
                     try:
                         if connection.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]!=0:raise BackupError('SQLite checkpoint did not complete.')
                     finally:connection.close()
             attempted=True
             if action=='restore':
-                result=self.store.restore_full_offline(ident,Path(self.cfg['database']),{k:Path(v) for k,v in self.cfg['roots'].items()},confirm,lambda:all_services_stopped(self.cfg))
-            else:result=self.store.recover_restore(ident,confirm,lambda:all_services_stopped(self.cfg))
+                result=restore_archive(self.store,self.cfg,ident,confirm,lambda:all_services_stopped(self.cfg))
+            else:result=rollback_archive(self.store,self.cfg,ident,confirm,lambda:all_services_stopped(self.cfg))
             if safety:result['safety_backup']=safety['id']
-            connection=sqlite3.connect(Path(self.cfg['database']).resolve().as_uri()+'?mode=ro',uri=True)
-            try:
-                if connection.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:raise BackupError('Restored database integrity check failed; keep services stopped.')
-            finally:connection.close()
-            safe=True
+            if backend(self.cfg)=='sqlite':
+                connection=sqlite3.connect(Path(self.cfg['database']).resolve().as_uri()+'?mode=ro',uri=True)
+                try:
+                    if connection.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:raise BackupError('Restored database integrity check failed; keep services stopped.')
+                finally:connection.close()
+            else:
+                from backup_mysql import MySQLBackend
+                db=MySQLBackend(self.cfg);db.info(db.schema);db.foreign_keys(db.schema)
             systemctl('daemon-reload')
             restart_units=running or units
             for u in reversed(restart_units):systemctl('start',u)
             if not all(active(u) for u in restart_units):raise BackupError('Restore completed, but a service did not restart; inspect recovery journal.')
+            safe=True
             return result
         except Exception:
             # Fail closed after a restore attempt. Journal is authoritative; never start an uncertain deployment.
@@ -205,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
             d=self.json_body();ident=d.get('id','')
             if p=='/api/backup':result=c.submit('Create full backup',lambda:c.store.create_backup(c.provider()))
             elif p=='/api/schedule':result=c.submit('Save schedule',lambda:c.schedule(d))
-            elif p=='/api/verify' and isinstance(ident,str) and SAFE_ID.fullmatch(ident):result=c.submit('Verify backup',lambda:c.store.verify(ident))
+            elif p=='/api/verify' and isinstance(ident,str) and SAFE_ID.fullmatch(ident):result=c.submit('Verify backup',lambda:verify_archive(c.store,c.cfg,ident))
             elif p=='/api/restore' and isinstance(ident,str) and SAFE_ID.fullmatch(ident) and d.get('confirm')=='RESTORE '+ident:result=c.submit('Restore full panel',lambda:c.maintenance('restore',ident,d['confirm']))
             elif p=='/api/rollback' and isinstance(ident,str) and JOURNAL.fullmatch(ident) and d.get('confirm')=='ROLLBACK '+ident:result=c.submit('Roll back restore',lambda:c.maintenance('rollback',ident,d['confirm']))
             else:return self.response(400,{'error':'Invalid action or confirmation'})

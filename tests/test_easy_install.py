@@ -13,10 +13,13 @@ class InstallerTests(unittest.TestCase):
     def test_sqlite_absolute_path(self):
         self.env.write_text('SQLALCHEMY_DATABASE_URL="sqlite:////var/lib/rebecca/db.sqlite3"\n')
         self.assertEqual(check.env_database(self.env,"0"),Path("/var/lib/rebecca/db.sqlite3").resolve())
-    def test_mysql_and_relative_rejected(self):
-        for value in ("mysql://example.invalid/database","sqlite:///relative.db","sqlite:////var/lib/db?mode=ro"):
+    def test_remote_mysql_and_relative_rejected(self):
+        for value in ("mysql://user:pass@example.invalid/database","sqlite:///relative.db","sqlite:////var/lib/db?mode=ro"):
             self.env.write_text("SQLALCHEMY_DATABASE_URL="+value+"\n")
             with self.assertRaises(ConfigurationError):check.env_database(self.env,"0")
+    def test_local_mysql_detected(self):
+        self.env.write_text("SQLALCHEMY_DATABASE_URL=mysql+pymysql://rebecca:qa-password@127.0.0.1:3306/rebecca\n")
+        self.assertEqual(check.env_database(self.env,"0"),"rebecca")
     def test_ambiguous_path_rejected(self):
         self.env.write_text("SQLALCHEMY_DATABASE_URL=sqlite:////var/lib/db extra\n")
         with self.assertRaises(ConfigurationError):check.env_database(self.env,"0")

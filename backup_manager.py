@@ -22,10 +22,23 @@ def load_config(path):
         raise ConfigurationError('Configuration must have mode 0600 or stricter')
     cfg = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(cfg, dict) or cfg.get('deployment') != 'binary':
-        raise ConfigurationError('Only the binary SQLite deployment is enabled initially')
-    for key in ('store', 'database'):
-        if not isinstance(cfg.get(key), str) or not Path(cfg[key]).is_absolute():
-            raise ConfigurationError(f'{key} must be an absolute path')
+        raise ConfigurationError('Only binary/systemd Rebecca deployments are supported')
+    backend=cfg.get("database_backend","sqlite")
+    if backend not in ("sqlite","mysql"):
+        raise ConfigurationError("Only SQLite or local MySQL 8.4 is supported")
+    if not isinstance(cfg.get("store"),str) or not Path(cfg["store"]).is_absolute():
+        raise ConfigurationError("store must be an absolute path")
+    if backend=="sqlite":
+        if not isinstance(cfg.get("database"),str) or not Path(cfg["database"]).is_absolute():
+            raise ConfigurationError("database must be an absolute SQLite path")
+    else:
+        if not isinstance(cfg.get("database"),str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}",cfg["database"]):
+            raise ConfigurationError("database must be the dedicated MySQL schema name")
+        if not cfg.get("env_file"):
+            raise ConfigurationError("MySQL requires the explicit Rebecca env file")
+        for key in ("mysql_admin_option_file","mysql_socket"):
+            if cfg.get(key) is not None and (not isinstance(cfg[key],str) or not Path(cfg[key]).is_absolute()):
+                raise ConfigurationError(f"{key} must be an absolute path")
     roots = cfg.get('roots')
     required = cfg.get('required_roots')
     if not isinstance(roots, dict) or not roots or not isinstance(required, list) or set(required) != set(roots):
@@ -63,6 +76,37 @@ def known_service_stopped(service):
 
 def all_services_stopped(cfg):
     return all(known_service_stopped(unit) for unit in [cfg['service'], *cfg.get('dependent_services',[])])
+
+
+def backend(cfg):
+    return cfg.get("database_backend","sqlite")
+
+def make_provider(cfg):
+    if backend(cfg)=="mysql":
+        from backup_mysql import MySQLFullProvider
+        return MySQLFullProvider(cfg)
+    from backup import LocalFullProvider
+    return LocalFullProvider(Path(cfg["database"]),cfg["roots"],set(cfg["required_roots"]),deployment=cfg["deployment"],remote_node_state=cfg["remote_node_state"],env_file=cfg.get("env_file"),required_paths=cfg.get("required_paths",[]))
+
+def verify_archive(store,cfg,backup_id):
+    if backend(cfg)=="mysql":
+        from backup_mysql import verify_mysql
+        return verify_mysql(store,cfg,backup_id)
+    return store.verify(backup_id)
+
+def restore_archive(store,cfg,backup_id,confirm,quiesced=None):
+    quiesced=quiesced or (lambda:all_services_stopped(cfg))
+    if backend(cfg)=="mysql":
+        from backup_mysql import restore_mysql
+        return restore_mysql(store,cfg,backup_id,confirm,quiesced)
+    return store.restore_full_offline(backup_id,Path(cfg["database"]),cfg["roots"],confirm,quiesced)
+
+def rollback_archive(store,cfg,journal_id,confirm,quiesced=None):
+    quiesced=quiesced or (lambda:all_services_stopped(cfg))
+    if backend(cfg)=="mysql":
+        from backup_mysql import recover_mysql
+        return recover_mysql(store,cfg,journal_id,confirm,quiesced)
+    return store.recover_restore(journal_id,confirm,quiesced)
 
 
 def parser():
@@ -108,7 +152,7 @@ def main(argv=None):
         if action == 'list': result = store.list_backups()
         elif action == 'status': result = store.schedule_status()
         elif action == 'schedule': result = store.configure_schedule(enabled=args.enabled == 'yes', interval_minutes=args.interval_minutes, retention=args.retention)
-        elif action == 'verify': result = store.verify(args.backup_id)
+        elif action == 'verify': result = verify_archive(store,cfg,args.backup_id)
         elif action == 'prepare-restore': result = store.prepare_restore(args.backup_id, args.destination)
         elif action == 'export': result = store.export_archive(args.backup_id, args.destination)
         elif action == 'import': result = store.register_archive(args.archive, args.sha256)
@@ -116,13 +160,16 @@ def main(argv=None):
         elif action == 'rollback':
             if not all_services_stopped(cfg):
                 raise ConfigurationError('Stop Rebecca and its configured dependent services before rollback')
-            result = store.recover_restore(args.journal_id, args.confirm, lambda: all_services_stopped(cfg))
+            result = rollback_archive(store,cfg,args.journal_id,args.confirm)
         elif action == 'restore':
             if not all_services_stopped(cfg):
                 raise ConfigurationError('Stop Rebecca and its configured dependent services before restoring; they will not be stopped automatically')
-            result = store.restore_full_offline(args.backup_id, Path(cfg['database']), {name: Path(path) for name, path in cfg['roots'].items()}, args.confirm, lambda: all_services_stopped(cfg))
+            if args.confirm!='RESTORE '+args.backup_id:raise ConfigurationError('Exact restore confirmation required')
+            if backend(cfg)=='mysql':
+                safety=store.create_backup(make_provider(cfg));result=restore_archive(store,cfg,args.backup_id,args.confirm);result['safety_backup']=safety['id']
+            else:result=restore_archive(store,cfg,args.backup_id,args.confirm)
         elif action in ('backup', 'tick'):
-            provider = LocalFullProvider(database=Path(cfg['database']), roots={name: Path(path) for name, path in cfg['roots'].items()}, required_root_names=set(cfg['required_roots']), deployment=cfg['deployment'], remote_node_state=cfg['remote_node_state'], env_file=cfg.get('env_file'), required_paths=cfg.get('required_paths', []))
+            provider = make_provider(cfg)
             result = store.create_backup(provider, trigger='manual') if action == 'backup' else store.run_due(provider)
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0
