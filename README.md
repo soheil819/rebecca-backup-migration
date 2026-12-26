@@ -1,6 +1,6 @@
 # Rebecca Backup & Migration
 
-**v0.1.0-beta.1 — Backup and restore beta**
+**v0.1.0-beta.2 — Backup and restore beta**
 
 Independent, self-hosted web dashboard for Rebecca panel backups and disaster recovery. Migration from PasarGuard and Sanaei (3x-ui) is planned for a separate phase and is not included in this release.
 
@@ -16,19 +16,15 @@ Tested on an isolated Linux/systemd binary Rebecca installation using SQLite. Th
 
 ## Installation
 
-For a supported Linux/systemd server with Python 3 and an existing Rebecca installation:
+For a supported Linux/systemd server with Python 3 and an existing running binary SQLite Rebecca installation, run this one-line installer:
 
 ```bash
-git clone --branch v0.1.0-beta.1 --depth 1 https://github.com/soheil819/rebecca-backup-migration.git
-cd rebecca-backup-migration
-sudo bash backup-addon/install-local.sh
+tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/soheil819/rebecca-backup-migration/v0.1.0-beta.2/install.sh -o "$tmp" && sudo bash "$tmp"
 ```
 
-Review `/etc/rebecca-backup-ava/config.json` before using the add-on. Match every persistent path and service to the actual Rebecca installation. The sample is not a universal configuration.
+The installer downloads the pinned beta release, checks its SHA-256, runs a read-only deployment preflight, preserves your existing backup configuration/password, and enables the independent web dashboard. It does not restart Rebecca, create or restore backups, or enable automatic scheduling without your choice. For verification without installation, append `--check-only` to the final command.
 
-```bash
-sudo systemctl enable --now backup-ava-web.service
-```
+Standard deployments are detected automatically; for nonstandard layouts, review the inventory in `/etc/rebecca-backup-ava/config.json` before rerunning. The sample is not a universal configuration.
 
 The independent web interface listens on the server's loopback at port 54185. Access through an SSH tunnel or an authenticated HTTPS reverse proxy. The username is `admin`; the generated password is stored in the root-only `/etc/rebecca-backup-ava/web-password` file. Never publish this password or expose the plain HTTP service to the internet.
 

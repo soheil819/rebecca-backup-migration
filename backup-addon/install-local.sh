@@ -21,7 +21,7 @@ if [[ ! -e /etc/rebecca-backup-ava/web-password ]]; then
   python3 -c 'import os,secrets; fd=os.open("/etc/rebecca-backup-ava/web-password",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600); os.write(fd,(secrets.token_urlsafe(32)+"\n").encode()); os.close(fd)'
 fi
 if [[ ! -e /etc/rebecca-backup-ava/config.json ]]; then
-  install -m 0600 "$base/backup-addon/config.example.json" /etc/rebecca-backup-ava/config.json
+  install -m 0600 "${1:-$base/backup-addon/config.example.json}" /etc/rebecca-backup-ava/config.json
 fi
 install -m 0644 "$base/backup-addon/backup-ava.service" /etc/systemd/system/backup-ava.service
 install -m 0644 "$base/backup-addon/backup-ava.timer" /etc/systemd/system/backup-ava.timer

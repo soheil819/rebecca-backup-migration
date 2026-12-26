@@ -12,6 +12,14 @@ Development preview. This component is separate from the migration utility. It m
 
 Support for a deployment type must be demonstrated by a complete restore on an isolated test instance before claiming compatibility. Initial target: binary Rebecca with SQLite; MySQL/MariaDB and Docker require their own end-to-end validation. Core/production is outside development scope.
 
+## Easy installation (recommended)
+
+```bash
+tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/soheil819/rebecca-backup-migration/v0.1.0-beta.2/install.sh -o "$tmp" && sudo bash "$tmp"
+```
+
+Append `--check-only` to the final command to verify compatibility without installing. The bootstrap downloads the pinned release and checks the published SHA-256. It preflights a running binary SQLite installation, preserves existing configuration, and enables the authenticated loopback web dashboard. Review all file roots before the first backup. Nonstandard installations require a reviewed configuration. No Rebecca restart, automatic backup schedule or public exposure is performed.
+
 ## Local installation (Linux/systemd; development preview)
 
 From the complete add-on source checkout:
