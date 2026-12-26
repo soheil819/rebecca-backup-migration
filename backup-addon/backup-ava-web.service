@@ -1,0 +1,19 @@
+[Unit]
+Description=Rebecca Backup Ava web dashboard (loopback only)
+After=network.target
+ConditionPathExists=/etc/rebecca-backup-ava/config.json
+ConditionPathExists=/etc/rebecca-backup-ava/web-password
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/rebecca-backup-ava/backup_web.py --port 54185
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=600
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

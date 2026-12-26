@@ -1,0 +1,14 @@
+[Unit]
+Description=Rebecca Backup Ava scheduled check
+ConditionPathExists=/etc/rebecca-backup-ava/config.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/rebecca-backup-ava/backup_manager.py --config /etc/rebecca-backup-ava/config.json tick
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+NoNewPrivileges=yes

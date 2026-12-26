@@ -1,0 +1,11 @@
+[Unit]
+Description=Rebecca Backup Ava backup scheduler
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=15s
+Unit=backup-ava.service
+
+[Install]
+WantedBy=timers.target
